@@ -888,6 +888,89 @@ function modal(t, h, btns) {
 // Closes the dialog
 const closeM = () => $('#modal').hidden = true;
 
+// Lists the custom talas, ragas or notes-per-beat values so that the ones that are no longer needed can be deleted.
+// An item that is used by the open composition or by a saved composition is kept, because deleting it would
+// change that composition (a different tala, for example, would cut off cells).
+function deleteCustom(kind) {
+    const kinds = {
+        tala: {
+            title: 'Delete custom tala', what: 'tala', field: 'tala', key: 'cne:talas',
+            names: () => Object.keys(CT),
+            detail: n => CT[n],
+            current: n => S.tala == n,
+            remove: n => delete CT[n],
+            data: () => CT,
+            refresh: fill
+        },
+        raga: {
+            title: 'Delete custom raga', what: 'raga', field: 'raga', key: 'cne:ragas',
+            names: () => Object.keys(CR),
+            detail: n => `Arohana: ${CR[n][0]}`,
+            current: n => S.raga == n,
+            remove: n => delete CR[n],
+            data: () => CR,
+            refresh: fill
+        },
+        k: {
+            title: 'Delete custom notes per beat', what: 'notes-per-beat value', field: 'k', key: 'cne:ks',
+            names: () => CK.map(String),
+            detail: n => `${n} notes per beat`,
+            current: n => S.k == n,
+            remove: n => CK = CK.filter(x => x != n),
+            data: () => CK,
+            refresh: fillK
+        }
+    };
+    const kd = kinds[kind];
+    const names = kd.names();
+    if (!names.length) {
+        return modal(kd.title, `<p>There are no custom items of this kind. Create one from Tools, Create custom ${kd.what}.</p>`, [['Close', closeM]]);
+    }
+    // how many saved compositions use each item
+    const saved = {};
+    Object.keys(localStorage).filter(k => k.startsWith('cne:c:')).forEach(k => {
+        try {
+            const v = String(JSON.parse(localStorage.getItem(k))[kd.field]);
+            saved[v] = (saved[v] || 0) + 1;
+        } catch (e) {
+            // not a composition, skip it
+        }
+    });
+    const row = (n, i) => {
+        const open = kd.current(n);
+        const cnt = saved[n] || 0;
+        const why = open ? 'In use by the open composition. Switch it to another one first.' : cnt ? `Used by ${cnt} saved composition${cnt > 1 ? 's' : ''}. Delete or change ${cnt > 1 ? 'those' : 'that one'} first.` : '';
+        return `<div style="margin:8px 0;padding:8px;border:1px solid #c2c8d6;border-radius:6px">
+            <div style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><b>${esc(n)}</b><div class="hint" style="word-break:break-word">${esc(kd.detail(n))}</div></div>
+            <button data-x="${i}" ${why ? 'disabled' : ''} style="padding:6px 12px">Delete</button></div>
+            ${why ? `<div class="hint">${esc(why)}</div>` : ''}</div>`;
+    };
+    modal(kd.title, names.map(row).join('') + '<p class="hint">Deleting cannot be undone.</p>', [['Close', closeM]]);
+    $('#mb').onclick = e => {
+        const b = e.target.closest('button[data-x]');
+        if (!b || b.disabled) {
+            return;
+        }
+        if (!b.dataset.sure) {
+            // first click asks for confirmation, the second one deletes
+            b.dataset.sure = 1;
+            b.textContent = 'Click again to confirm';
+            b.style.cssText += ';background:#d9503f;color:#fff;border-color:#9c2f22';
+            return;
+        }
+        const n = names[+b.dataset.x];
+        kd.remove(n);
+        try {
+            localStorage.setItem(kd.key, JSON.stringify(kd.data()));
+        } catch (x) {
+            // storage is not available, the item is still gone for this session
+        }
+        kd.refresh();
+        say(`Deleted custom ${kd.what} “${n}”.`);
+        deleteCustom(kind);
+    };
+}
+
 /* Algorithm 4: PDF export. A static print view is built from the data, rasterised, and cut into A4 pages at row boundaries */
 // Builds the print / PDF view from the data (not from the input boxes)
 function buildPV() {
@@ -1122,6 +1205,9 @@ function act(a, e) {
                 $('#ctp').innerHTML = p.err ? `<span class="err">${esc(p.err)}</span>` : `<span class="ok">Valid: ${p.angas.length} angas, ${p.total} beats per avartana.</span>`;
             };
         },
+        dtala: () => deleteCustom('tala'),
+        draga: () => deleteCustom('raga'),
+        dk: () => deleteCustom('k'),
         ck() {
             const chk = () => {
                 const raw = $('#ckn').value.trim();
@@ -1186,585 +1272,3 @@ function act(a, e) {
                 }
                 return '';
             };
-            modal('Create custom raga', `<label>Name<input id="crn"></label><label>Arohana<input id="cra" placeholder="S R2 G3 P D2 S'"></label><label>Avarohana<input id="crv" placeholder="S' D2 P G3 R2 S"></label>
-   <div class="hint">Separate swaras with spaces. Add ' for the upper Sa. Start at S and end at S'.</div><div id="crp" class="hint"></div>`, [['Cancel', closeM], ['Save raga', () => {
-                        const m = chk();
-                        if (m) {
-                            return say(m, '#ffb4a8');
-                        }
-                        const nm = $('#crn').value.trim();
-                        CR[nm] = [$('#cra').value.trim(), $('#crv').value.trim()];
-                        try {
-                            localStorage.setItem('cne:ragas', JSON.stringify(CR));
-                        } catch (x) {
-    // ignore
-}
-                        S.raga = nm;
-                        fill();
-                        head();
-                        validate();
-                        closeM();
-                    }, 1]]);
-            $('#mb').oninput = () => {
-                const m = chk();
-                $('#crp').innerHTML = m ? `<span class="err">${esc(m)}</span>` : '<span class="ok">Valid raga definition.</span>';
-            };
-        },
-        help: () => modal('Notation guide and shortcuts', `<table class="k"><tr><td><b>s r g m d n p</b></td><td>Type one letter. The cursor moves on by itself. The raga decides which variant each letter stands for, and letters that are not in the raga are flagged.</td></tr>
-   <tr><td><b>Ctrl + s r g m d n p</b></td><td>Hold Ctrl (or Alt) while typing to put up to 4 swaras in one cell. The cell widens as swaras are added and the cursor stays in the cell. Without Ctrl, one swara fills the cell and the cursor moves on.</td></tr>
-   <tr><td><b>' or .</b></td><td>Dot above or below the note you just typed (press again to remove)</td></tr><tr><td><b>, ; -</b></td><td>Hold for one beat, two beats, or hold</td></tr>
-   <tr><td><b>Space / Enter</b></td><td>Next cell / same cell in next row</td></tr><tr><td><b>Arrows</b></td><td>Move around. Shift+arrows or Shift+click select several cells.</td></tr>
-   <tr><td><b>Number box</b></td><td>The small box at the left of each row is for an optional avartana or para number (1, 2, 3...). It is printed in the PDF when any row has a number.</td></tr>
-   <tr><td><b>Toolbar</b></td><td>Dots, single and double lines above or below, bold, size, colour and kampita apply to the selected cells.</td></tr>
-   <tr><td><b>Play, Pause, Stop</b></td><td>Plays the whole composition, or only the selected cells if a range is selected. From cursor plays from the cell you are in. Set the tempo (beats per minute), and shruti (pitch of Sa). Beat tick adds a click on every beat, stronger at the start of the avartana and of each anga. An underline or overline on a cell with one swara makes it twice (one line) or four times (two lines) as fast, so a row with such cells plays shorter; untick Lines set speed to ignore the lines. Ctrl+Enter plays or pauses, Esc stops. A hold mark (, ; -) stretches the note before it by one cell; an empty cell is a rest.</td></tr>
-   <tr><td><b>Ctrl+B, S, Z, Y, P</b></td><td>Bold, save, undo, redo, export (inside a swara cell Ctrl+S and Ctrl+P type swaras, so use the File menu there)</td></tr></table>`, [['Close', closeM, 1]])
-    }[a] || (() => {
-    }))();
-}
-
-// Keyboard shortcuts: Ctrl+S save, Ctrl+P export, Ctrl+B bold, Ctrl+Z/Y undo and redo
-document.addEventListener('keydown', e => {
-    const c = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
-    if (e.key == 'Escape') {
-        closeM();
-    }
-    if (c && k == 's') {
-        e.preventDefault();
-        act('save');
-    } else if (c && k == 'p') {
-        e.preventDefault();
-        act('pdf');
-    } else if (c && k == 'b') {
-        e.preventDefault();
-        fmt('b', 1);
-    } else if (c && k == 'z' && !e.target.matches('#fTitle,#fComp')) {
-        e.preventDefault();
-        act(e.shiftKey ? 'redo' : 'undo');
-    } else if (c && k == 'y') {
-        e.preventDefault();
-        act('redo');
-    }
-});
-
-/* touch support: swara pad, tap-to-open menus, responsive widths */
-// ---------------------------------------------------------------
-// Touch support: swara pad and mobile layout
-// ---------------------------------------------------------------
-const mq = matchMedia('(max-width:820px)');
-
-// Hides the phone keyboard in favour of the swara pad on small screens
-function setIM() {
-    const on = !kb && mq.matches;
-    $$('.s').forEach(i => i.setAttribute('inputmode', on ? 'none' : 'text'));
-}
-
-// Keys shown on the on-screen swara pad
-const PADK = ['s', 'r', 'g', 'm', 'd', 'n', 'p', ',', ';', '-', 'Ṡ', 'Ṣ', '⌫', '←', '→', '↑', '↓', '⏎', '⌨'];
-$('#pad').innerHTML = PADK.map(k => `<button data-p="${k}">${k}</button>`).join('');
-$('#pad').addEventListener('mousedown', e => e.preventDefault());
-
-// Empties one cell
-const clearCell = el => {
-    const r = rowOf(el);
-    const i = idxOf(el);
-    r.s[i] = '';
-    r.o[i] = 0;
-    r.f[i] = {};
-    el.value = '';
-    paint(el);
-};
-$('#pad').addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) {
-        return;
-    }
-    const k = b.dataset.p;
-    let f = lastS && lastS.isConnected ? lastS : $('.s');
-    if (!f) {
-        return;
-    }
-    if (document.activeElement !== f) {
-        f.focus();
-    }
-    if (k == '⌨') {
-        kb = !kb;
-        setIM();
-        say(kb ? 'Phone keyboard on. Tap ⌨ again for the swara pad.' : 'Swara pad on.');
-        return;
-    }
-    clearTimeout(tm);
-    const L = $$('.s');
-    const n = ncell();
-    if (k == '←') {
-        return move(f, -1);
-    }
-    if (k == '→') {
-        return move(f, 1);
-    }
-    if (k == '↑') {
-        return move(f, -n);
-    }
-    if (k == '↓' || k == '⏎') {
-        return move(f, n);
-    }
-    edit();
-    if (k == '⌫') {
-        if (f.value) {
-            clearCell(f);
-        } else {
-            const p = L[L.indexOf(f) - 1];
-            if (p) {
-                clearCell(p);
-                p.focus();
-            }
-        }
-        return;
-    }
-    if (k == 'Ṡ' || k == 'Ṣ') {
-        const t = TOKS.test(rowOf(f).s[idxOf(f)]) ? f : L[L.indexOf(f) - 1];
-        if (t && TOKS.test(rowOf(t).s[idxOf(t)])) {
-            mark(t, k == 'Ṡ' ? 1 : -1);
-        }
-        return;
-    }
-    commit(f, k);
-    move(f, 1);
-});
-
-// Tap-to-open menus on touch devices
-document.addEventListener('click', e => {
-    const m = e.target.closest('.menu>button');
-    $$('.menu.open').forEach(x => {
-        if (!m || x !== m.parentNode) {
-            x.classList.remove('open');
-        }
-    });
-    if (m) {
-        m.parentNode.classList.toggle('open');
-    } else {
-        const dd = e.target.closest('.dd');
-        if (dd) {
-            dd.parentNode.classList.add('shut');
-        }
-    }
-});
-$$('.menu').forEach(m => m.addEventListener('mouseleave', () => m.classList.remove('shut')));
-let rt = 0;
-addEventListener('resize', () => {
-    clearTimeout(rt);
-    rt = setTimeout(() => {
-        setCW();
-        setIM();
-    }, 120);
-});
-mq.addEventListener && mq.addEventListener('change', setIM);
-
-// ---------------------------------------------------------------
-// Audio playback (Web Audio API, no external library)
-// ---------------------------------------------------------------
-// Shruti choices: the label and how many semitones Sa sits away from middle C (C4 = 261.63 Hz)
-const SHRUTI = [
-    ['C', 0], ['C♯', 1], ['D', 2], ['D♯', 3], ['E', 4], ['F', 5],
-    ['F♯', 6], ['G', -5], ['G♯', -4], ['A', -3], ['A♯', -2], ['B', -1]
-];
-
-// The sound is a plucked, veena-like string. h = strength of each harmonic
-const VOICE = [0, 1, .55, .3, .18, .1, .06];
-
-const PLAY_KEY = 'cne:play';
-const MIDDLE_C = 261.63;
-
-// Playback state: pb is null when nothing is playing
-let pb = null;
-let pbPrefs = { bpm: 80, shruti: 0, tick: false, lines: true };
-try {
-    pbPrefs = { ...pbPrefs, ...JSON.parse(localStorage.getItem(PLAY_KEY) || '{}') };
-} catch (e) {
-    // storage is not available, use the defaults
-}
-
-// Sets up the playback controls in the toolbar
-function setupPlayControls() {
-    $('#pShruti').innerHTML = SHRUTI.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
-    $('#pShruti').value = pbPrefs.shruti;
-    $('#pBpm').value = pbPrefs.bpm;
-    $('#pTick').checked = pbPrefs.tick;
-    $('#pLines').checked = pbPrefs.lines;
-}
-
-// Reads the controls (tempo is clamped to 30-240 beats per minute). With save = true they are also remembered for next time.
-function readPlayControls(save) {
-    const bpm = Math.max(30, Math.min(240, +$('#pBpm').value || pbPrefs.bpm));
-    pbPrefs = {
-        bpm,
-        shruti: +$('#pShruti').value,
-        tick: $('#pTick').checked,
-        lines: $('#pLines').checked
-    };
-    if (save) {
-        try {
-            localStorage.setItem(PLAY_KEY, JSON.stringify(pbPrefs));
-        } catch (e) {
-            // ignore
-        }
-    }
-    return pbPrefs;
-}
-
-// Semitone of each swara letter in the chosen raga, e.g. { s: 0, r: 2, g: 4 ... }
-function ragaPitches(rg) {
-    const map = {};
-    (rg[0] + ' ' + rg[1]).replace(/['.]/g, '').split(/\s+/).forEach(name => {
-        const letter = name[0].toLowerCase();
-        if (PIT[name] != null && map[letter] == null) {
-            map[letter] = PIT[name];
-        }
-    });
-    return map;
-}
-
-// Turns the composition into a flat list with one entry per cell, in the same order as the cells on screen.
-// Each swara cell becomes a note; hold marks (, ; -) lengthen the note before them; an empty cell is a rest.
-function buildSequence(from, to) {
-    const rg = RAGAS()[S.raga];
-    const pit = ragaPitches(rg);
-    // swaras the raga does not use fall back to the Shankarabharanam position, so they are still heard
-    const fallback = { s: 0, r: 2, g: 4, m: 5, p: 7, d: 9, n: 11 };
-    const n = ncell();
-    // when Lines set speed is on, an underline or overline makes a cell faster
-    const useLines = pbPrefs.lines !== false;
-    const seq = [];
-    let gi = 0;
-    S.secs.forEach(sc => sc.rows.forEach(r => {
-        fit(r, n);
-        for (let i = 0; i < n; i++, gi++) {
-            if (gi < from || gi > to) {
-                continue;
-            }
-            const v = r.s[i];
-            const f = r.f[i] || {};
-            const cell = {
-                gi,
-                // position of the cell inside its row
-                i,
-                type: 'rest',
-                notes: [],
-                // length of the cell in slots (1 = a full cell)
-                len: 1,
-                // number of hold marks after the note, and their total length in slots
-                holds: 0,
-                holdLen: 0,
-                gamaka: !!f.k
-            };
-            if (TOKS.test(v)) {
-                cell.type = 'note';
-                cell.notes = [...v].map(ch => (pit[ch] != null ? pit[ch] : fallback[ch]) + 12 * (r.o[i] || 0));
-            } else if (v && HOLD.includes(v)) {
-                cell.type = 'hold';
-            }
-            // One line makes a cell twice as fast and two lines four times as fast, so two underlined swaras
-            // fill one beat. A cell with several swaras already shares its time, so lines only decorate it.
-            const level = Math.max(f.ub || 0, f.ua || 0);
-            if (useLines && level && cell.notes.length < 2) {
-                cell.len = 1 / Math.pow(2, Math.min(level, 2));
-            }
-            seq.push(cell);
-        }
-    }));
-    // a hold mark joins the nearest note before it; a hold after a rest stays silent
-    let last = null;
-    seq.forEach(cell => {
-        if (cell.type == 'note') {
-            last = cell;
-        } else if (cell.type == 'hold' && last) {
-            last.holds++;
-            last.holdLen += cell.len;
-        } else {
-            last = null;
-        }
-    });
-    return seq;
-}
-
-// Plays one note on the audio context. start and dur are in seconds, hz is the pitch
-function playNote(ctx, out, start, dur, hz, gamaka) {
-    const osc = ctx.createOscillator();
-    ctx.wave = ctx.wave || ctx.createPeriodicWave(new Float32Array(VOICE.length), Float32Array.from(VOICE));
-    osc.setPeriodicWave(ctx.wave);
-    osc.frequency.value = hz;
-    const g = ctx.createGain();
-    const peak = .5;
-    g.gain.setValueAtTime(0, start);
-    // quick attack, then the sound fades like a plucked string; longer notes fade a little more slowly
-    g.gain.linearRampToValueAtTime(peak, start + .006);
-    g.gain.exponentialRampToValueAtTime(peak * .3, start + Math.max(dur, .12));
-    const end = start + dur + .35;
-    g.gain.exponentialRampToValueAtTime(.0001, end);
-    // a wavering pitch for the kampita mark
-    if (gamaka) {
-        const lfo = ctx.createOscillator();
-        const lg = ctx.createGain();
-        lfo.frequency.value = 6.5;
-        lg.gain.value = 45;
-        lfo.connect(lg);
-        lg.connect(osc.detune);
-        lfo.start(start);
-        lfo.stop(end);
-    }
-    osc.connect(g);
-    g.connect(out);
-    osc.start(start);
-    osc.stop(end);
-}
-
-// A short click for the tala beat: higher and louder on sama, medium on an anga, soft on other beats
-function playTick(ctx, out, start, strength) {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.frequency.value = [900, 1300, 1900][strength];
-    const level = [.12, .2, .32][strength];
-    g.gain.setValueAtTime(level, start);
-    g.gain.exponentialRampToValueAtTime(.0001, start + .05);
-    osc.connect(g);
-    g.connect(out);
-    osc.start(start);
-    osc.stop(start + .06);
-}
-
-// Starts playback. Plays the selected cells if a range is selected, otherwise everything.
-// fromCursor = true plays from the cell that has the cursor to the end.
-function startPlay(fromCursor) {
-    if (pb) {
-        return;
-    }
-    const rg = RAGAS()[S.raga];
-    if (!rg) {
-        return say('Choose a raga first, so the swaras can be played in the right pitch.', '#ffb4a8');
-    }
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) {
-        return say('This browser cannot play audio. Try the latest Chrome, Edge, Firefox or Safari.', '#ffb4a8');
-    }
-    const total = $$('.s').length;
-    const a = Math.min(anc, cur);
-    const b = Math.max(anc, cur);
-    let from = 0;
-    let to = total - 1;
-    let label = 'the composition';
-    if (fromCursor) {
-        from = cur;
-        label = 'the cursor';
-    } else if (a != b) {
-        from = a;
-        to = b;
-        label = 'the selected cells';
-    }
-    readPlayControls(true);
-    const seq = buildSequence(from, to);
-    if (!seq.some(c => c.type == 'note')) {
-        return say('There are no swaras to play yet. Type some notes first.', '#ffb4a8');
-    }
-    const ctx = new Ctx();
-    // a compressor keeps several loud notes from clipping
-    const comp = ctx.createDynamicsCompressor();
-    const master = ctx.createGain();
-    master.gain.value = .8;
-    master.connect(comp);
-    comp.connect(ctx.destination);
-    // beats per avartana, and the beats at which an anga begins (for the stronger ticks)
-    const angaBeats = new Set();
-    let beats = 0;
-    talaInfo().angas.forEach(a => {
-        angaBeats.add(beats);
-        beats += a.n;
-    });
-    pb = {
-        ctx,
-        master,
-        seq,
-        pos: 0,
-        next: ctx.currentTime + .15,
-        // the beat tick runs on real time: when the next click is due and which beat of the avartana it is
-        tickAt: ctx.currentTime + .15,
-        beatNo: Math.floor(seq[0].i / S.k),
-        beats,
-        angaBeats,
-        shown: [],
-        paused: false,
-        done: 0,
-        cell: null,
-        timer: 0,
-        raf: 0
-    };
-    ctx.resume();
-    pb.timer = setInterval(schedule, 100);
-    schedule();
-    pb.raf = requestAnimationFrame(follow);
-    playUI();
-    say(`Playing from ${fromCursor ? 'the cursor' : label}. Press Stop or Esc to end.`);
-}
-
-// Schedules the next few cells slightly ahead of time, so the rhythm stays steady even if the page is busy.
-// The tempo and sound are read here, so changing them while playing takes effect straight away.
-function schedule() {
-    if (!pb || pb.paused) {
-        return;
-    }
-    const { ctx, seq } = pb;
-    const p = readPlayControls(false);
-    const slot = 60 / (p.bpm * S.k);
-    while (pb.pos < seq.length && pb.next < ctx.currentTime + .8) {
-        const c = seq[pb.pos++];
-        const t = pb.next;
-        pb.shown.push({ t, gi: c.gi });
-        if (c.type == 'note') {
-            // the cell's own time is shared by its swaras, and the hold marks that follow stretch the last one
-            const sa = MIDDLE_C * Math.pow(2, SHRUTI[p.shruti][1] / 12);
-            const each = slot * c.len / c.notes.length;
-            c.notes.forEach((semi, j) => {
-                const long = j == c.notes.length - 1 ? slot * c.holdLen : 0;
-                playNote(ctx, pb.master, t + j * each, each + long, sa * Math.pow(2, semi / 12), c.gamaka);
-            });
-        }
-        pb.next += slot * c.len;
-    }
-    // The beat tick follows real time, one click per beat, so faster notes do not disturb it.
-    // It is strongest on sama (the start of the avartana) and medium at the start of each anga.
-    while (pb.tickAt < pb.next - 1e-6) {
-        if (p.tick) {
-            const b = pb.beatNo % pb.beats;
-            playTick(ctx, pb.master, pb.tickAt, b == 0 ? 2 : pb.angaBeats.has(b) ? 1 : 0);
-        }
-        pb.tickAt += slot * S.k;
-        pb.beatNo++;
-    }
-    if (pb.pos >= seq.length && !pb.done) {
-        // everything is scheduled, stop after the last note has died away
-        pb.done = pb.next + .5;
-    }
-}
-
-// Moves the highlight along with the sound and stops when the music has finished
-function follow() {
-    if (!pb) {
-        return;
-    }
-    if (!pb.paused) {
-        const now = pb.ctx.currentTime;
-        let gi = null;
-        while (pb.shown.length && pb.shown[0].t <= now) {
-            gi = pb.shown.shift().gi;
-        }
-        if (gi != null) {
-            lightCell(gi);
-        }
-        if (pb.done && now >= pb.done) {
-            return stopPlay('Finished playing.');
-        }
-    }
-    pb.raf = requestAnimationFrame(follow);
-}
-
-// Highlights the cell that is sounding and keeps it in view
-function lightCell(gi) {
-    const prev = $('.c.playing');
-    prev && prev.classList.remove('playing');
-    const inp = $$('.s')[gi];
-    if (!inp) {
-        return;
-    }
-    const c = inp.closest('.c');
-    c.classList.add('playing');
-    const r = c.getBoundingClientRect();
-    if (r.top < 170 || r.bottom > innerHeight - (mq.matches ? 300 : 90)) {
-        c.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-}
-
-// Pauses or resumes playback
-function pausePlay() {
-    if (!pb) {
-        return;
-    }
-    pb.paused = !pb.paused;
-    if (pb.paused) {
-        pb.ctx.suspend();
-        say('Paused.');
-    } else {
-        pb.ctx.resume();
-        pb.raf = requestAnimationFrame(follow);
-        say('Playing.');
-    }
-    playUI();
-}
-
-// Stops playback and closes the audio context, which silences everything that was scheduled
-function stopPlay(msg) {
-    if (!pb) {
-        return;
-    }
-    clearInterval(pb.timer);
-    cancelAnimationFrame(pb.raf);
-    try {
-        pb.ctx.close();
-    } catch (e) {
-        // already closed
-    }
-    pb = null;
-    const prev = $('.c.playing');
-    prev && prev.classList.remove('playing');
-    playUI();
-    say(typeof msg == 'string' ? msg : 'Stopped.');
-}
-
-// Updates the Play / Pause and Stop buttons
-function playUI() {
-    const on = !!pb;
-    $('#pPlay').textContent = on ? (pb.paused ? '▶ Resume' : '❚❚ Pause') : '▶ Play';
-    $('#pPlay').classList.toggle('on', on && !pb.paused);
-    $('#pStop').disabled = !on;
-    $('#pCur').disabled = on;
-    // the floating Pause and Stop buttons follow the sheet while it scrolls
-    $('#pFloat').hidden = !on;
-    $('#pPause').textContent = on && pb.paused ? '▶ Resume' : '❚❚ Pause';
-}
-
-$('#pPlay').addEventListener('click', () => pb ? pausePlay() : startPlay(false));
-$('#pCur').addEventListener('click', () => startPlay(true));
-$('#pStop').addEventListener('click', () => stopPlay());
-$('#pPause').addEventListener('click', pausePlay);
-$('#pStop2').addEventListener('click', () => stopPlay());
-$('#pTb').addEventListener('change', () => readPlayControls(true));
-
-// Ctrl+Enter plays or pauses and Esc stops. Capture phase, so Ctrl+Enter does not also move the cursor.
-document.addEventListener('keydown', e => {
-    if (e.key == 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        pb ? pausePlay() : startPlay(false);
-    } else if (e.key == 'Escape' && pb) {
-        stopPlay();
-    }
-}, true);
-
-// Stop the sound if the page is closed
-window.addEventListener('pagehide', () => stopPlay());
-setupPlayControls();
-playUI();
-
-// Startup
-window.addEventListener('beforeprint', buildPV);
-try {
-    localStorage.removeItem('cne:draft');
-} catch (e) {
-    // storage is not available (private mode or blocked), carry on without it
-}
-if (!S.secs || !S.secs.length) {
-    S = blank();
-}
-fill();
-render();
-setIM();
-const f0 = $('.s');
-f0 && !mq.matches && f0.focus();
